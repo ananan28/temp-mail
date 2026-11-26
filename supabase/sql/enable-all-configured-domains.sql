@@ -1,0 +1,21 @@
+create table if not exists public.temp_mail_domains(domain text primary key,enabled boolean not null default false);
+alter table public.temp_mail_domains enable row level security;
+create policy domain_catalog_read on public.temp_mail_domains for select to anon,authenticated using(true);
+grant select on public.temp_mail_domains to anon,authenticated;
+insert into public.temp_mail_domains(domain,enabled) values ('mail.kellykhoo.com',true),('inbox.kellykhoo.com',true),('box.kellykhoo.com',true),('code.kellykhoo.com',true),('receive.kellykhoo.com',true),('niasdnakd.cam',false),('nova.niasdnakd.cam',true),('mint.niasdnakd.cam',true),('echo.niasdnakd.cam',true),('wave.niasdnakd.cam',true),('spark.niasdnakd.cam',true),('hahjxbnb.com',true),('box.hahjxbnb.com',true),('code.hahjxbnb.com',true),('quick.hahjxbnb.com',true),('drop.hahjxbnb.com',true),('loriqiu.com',false),('amber.loriqiu.com',false),('cedar.loriqiu.com',false),('orbit.loriqiu.com',false),('cobalt.fvbonk.buzz',true),('willow.fvbonk.buzz',true),('fkoskokx.com',false),('amber.fkoskokx.com',false),('cedar.fkoskokx.com',false),('orbit.fkoskokx.com',false),('fern.awxaaaaa.cam',true),('cove.awxaaaaa.cam',true),('ash.bcvbcvaxasdfs.cam',true),('glen.bcvbcvaxasdfs.cam',true),('lake.bcvbcvsdfs.icu',true),('mist.bcvbcvsdfs.icu',true),('jade.cmdskaqi.cam',true),('maple.cmdskaqi.cam',true),('spruce.cvxlwasd.bond',true),('brook.cvxlwasd.bond',true),('harbor.cxsklcxzmcxk.cam',true),('lark.cxsklcxzmcxk.cam',true),('cliff.cxzjjda.cam',true),('pond.cxzjjda.cam',true),('willow.dfjklsxcv.cam',true),('bay.dfjklsxcv.cam',true),('bloom.fnllq.shop',true),('crest.fnllq.shop',true),('moss.fvjxvjkxljs.cam',true),('dune.fvjxvjkxljs.cam',true),('nova.jnjknmmn.cam',true),('reed.jnjknmmn.cam',true),('elm.lori1988.com',true),('vale.lori1988.com',true),('birch.nxzvznxkc.shop',true),('cove.nxzvznxkc.shop',true),('flint.qoamxa.cam',true),('wren.qoamxa.cam',true),('pine.vxcladska.shop',true),('pearl.vxcladska.shop',true),('birch.vxcladskz.help',true),('meadow.vxcladskz.help',true),('fern.wqpkas.it.com',true),('brook.wqpkas.it.com',true),('raven.xaadsasaa.cam',true),('stone.xaadsasaa.cam',true),('pine.xnmaskzmx.cam',true),('dusk.xnmaskzmx.cam',true),('grove.znjaaaaaaajxa.cam',true),('ridge.znjaaaaaaajxa.cam',true),('cobalt.polkmk4.art',true),('willow.polkmk4.art',true),('temp.kellykhoo.com',true),('maple.asdkljk2121.cam',true),('birch.asdkljk2121.cam',true),('maple.37816a.cfd',true),('birch.37816a.cfd',true),('maple.polkmk4.art',false),('birch.polkmk4.art',false) on conflict(domain) do update set enabled=excluded.enabled;
+alter policy inbox_owner_create on public.temp_mail_inboxes with check (user_id=(select auth.uid()) and expires_at>now() and (expires_at<=now()+interval '24 hours' or coalesce((select (auth.jwt()->>'is_anonymous')::boolean),true)=false) and exists(select 1 from public.temp_mail_domains d where d.domain=split_part(address,'@',2) and d.enabled));
+alter table public.temp_mail_inboxes drop constraint if exists temp_mail_inboxes_vxcladska_domain_check;
+create or replace function public.create_temp_mail_inbox(p_domain text) returns public.temp_mail_inboxes language plpgsql security invoker set search_path='' as $$
+declare result public.temp_mail_inboxes; deadline timestamptz;
+begin
+if auth.uid() is null then raise exception 'Authentication required'; end if;
+if not exists(select 1 from public.temp_mail_domains where domain=p_domain and enabled) then raise exception 'Unsupported receiving domain'; end if;
+deadline:=case when coalesce((auth.jwt()->>'is_anonymous')::boolean,true) then now()+interval '24 hours' else 'infinity'::timestamptz end;
+for attempt in 1..20 loop
+begin
+insert into public.temp_mail_inboxes(user_id,address,expires_at) values(auth.uid(),left(replace(gen_random_uuid()::text,'-',''),5+floor(random()*6)::int)||'@'||p_domain,deadline) returning * into result;
+return result;
+exception when unique_violation then end;
+end loop;
+raise exception 'Please retry generating an address';
+end; $$;

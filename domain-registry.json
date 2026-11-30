@@ -293,10 +293,10 @@
   },
   "maple.polkmk4.art": {
     "key": "FORWARDEMAIL_WEBHOOK_KEY_ASDKLJK2121_MAPLE",
-    "dns": false
+    "dns": true
   },
   "birch.polkmk4.art": {
     "key": "FORWARDEMAIL_WEBHOOK_KEY_ASDKLJK2121_BIRCH",
-    "dns": false
+    "dns": true
   }
 }

@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {extractVerificationCodes as extract} from '../verification-codes.js';
+assert.deepEqual(extract('New app(s) connected to your Microsoft account','Linkedin connected to your Microsoft account. https://example.com/521839\nRedmond WA 98052'),[]);
+assert.deepEqual(extract('Notification','Order 521839, postal code 98052'),[]);
+assert.deepEqual(extract('Account notice','Visit https://example.com/security-code-is-123456'),[]);
+assert.deepEqual(extract('Your verification code','Your verification code is: 123456'),['123456']);
+assert.deepEqual(extract('Microsoft account security code','\n123456\nPlease use this code to sign in.'),['123456']);
+assert.deepEqual(extract('登录验证码','验证码：654321，五分钟内有效'),['654321']);
+assert.deepEqual(extract('Sign in','123456 is your security code'),['123456']);
+assert.deepEqual(extract('Notice','Your security code has expired. Order 521839'),[]);
+assert.deepEqual(extract('Verification code','Your verification code is 123456789'),[]);
+console.log('PASS notification false positives, URLs, postal codes, direct English/Chinese code templates');

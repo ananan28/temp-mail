@@ -7,7 +7,7 @@ function enabled(v){for(const id of ["copy","create","refresh","domain","history
 async function request(path,options={},auth=true){
  const response=await fetch(URL_BASE+path,{signal:AbortSignal.timeout(25000),...options,headers:{apikey:KEY,"Content-Type":"application/json",...(auth?{Authorization:"Bearer "+session.access_token}:{}),...options.headers}});
  const body=await response.json().catch(()=>null);
- if(!response.ok)throw new Error(body?.msg||body?.message||body?.error_description||"请求失败 ("+response.status+")");
+ if(!response.ok)throw new Error(body?.msg==="Invalid login credentials"?"账号或密码不正确":body?.msg||body?.message||body?.error_description||"请求失败 ("+response.status+")");
  return body;
 }
 async function identity(){
@@ -182,5 +182,35 @@ $("logout").onclick=async()=>{
  if(loading)return;loading=true;enabled(false);
  try{await identity();await request("/auth/v1/logout",{method:"POST",body:"{}"});localStorage.removeItem("temp-mail-session");session=null;inbox=null;boxes=[];$("history").replaceChildren();$("list").replaceChildren();$("detail").hidden=true;$("account-new-password").value="";await identity();accountUI();await loadInbox();$("account-status").textContent="已退出；重新登录即可找回历史。当前使用新的游客身份。";}catch(e){status(e.message);}finally{loading=false;enabled(!!session);}
 };
+
+let authMode="login",domainRows=[];
+function openAccount(){ $("account-dialog").showModal(); $("account-status").classList.remove("error");setTimeout(()=>$(registered()?"account-new-password":"account-name").focus(),0); }
+$("account-entry").onclick=openAccount;$("open-account").onclick=openAccount;
+$("close-account").onclick=()=>$("account-dialog").close();
+$("close-domains").onclick=()=>$("domain-dialog").close();
+for(const id of ["account-dialog","domain-dialog"])$(id).addEventListener("click",e=>{if(e.target===$(id)){const r=$(id).getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)$(id).close();}});
+function authTab(mode){authMode=mode;$("tab-login").classList.toggle("selected",mode==="login");$("tab-register").classList.toggle("selected",mode==="register");$("login").hidden=mode!=="login";$("register").hidden=mode!=="register";$("confirm-wrap").hidden=mode!=="register";$("account-confirm").required=mode==="register";$("account-password").autocomplete=mode==="register"?"new-password":"current-password";$("account-label").textContent=mode==="register"?"创建你的私人空间":"欢迎回来";$("auth-description").textContent=mode==="register"?"注册后，当前游客邮箱与邮件将绑定到你的账号。":"登录你的账号，继续上次的邮件。";$("account-status").classList.remove("error");$("account-status").textContent="请妥善保管账号密码，目前不支持忘记密码找回。";}
+const confirmation=document.createElement("div");confirmation.id="confirm-wrap";confirmation.className="confirm-field";confirmation.hidden=true;confirmation.innerHTML='<label for="account-confirm">确认登录密码</label><input id="account-confirm" type="password" autocomplete="new-password" placeholder="再次输入登录密码" maxlength="128">';
+$("account-password").insertAdjacentElement("afterend",confirmation);
+const passwordTools=document.createElement("div");passwordTools.className="password-tools";passwordTools.innerHTML='<span id="strength-label">至少 10 位，建议混合字母、数字和符号</span><button type="button" id="show-password">显示密码</button>';
+confirmation.insertAdjacentElement("afterend",passwordTools);
+$("show-password").onclick=()=>{const show=$("account-password").type==="password";$("account-password").type=show?"text":"password";$("show-password").textContent=show?"隐藏密码":"显示密码";};
+$("account-password").placeholder="输入你的登录密码";$("account-name").placeholder="例如 posta_2026";$("account-new-password").placeholder="输入新的登录密码";
+$("tab-login").onclick=()=>authTab("login");$("tab-register").onclick=()=>authTab("register");
+const previousAccountUI=accountUI;accountUI=function(){previousAccountUI();const yes=registered(),name=yes?session.user.email.split("@")[0]:"游客工作空间";$("account-entry").textContent=yes?"账号设置":"登录 / 注册";$("sidebar-user").textContent=name;$("avatar").textContent=yes?name.slice(0,1).toUpperCase():"G";$("sidebar-plan").textContent=yes?"长期保存 · 私人账号":"注册后长期保存";$("auth-tabs").hidden=yes;$("auth-description").textContent=yes?"管理你的登录凭据与私人邮件空间。":authMode==="register"?"注册并保留当前浏览器内的游客邮箱。":"登录你的账号，继续上次的邮件。";if(!yes)$("account-label").textContent=authMode==="register"?"创建你的私人空间":"欢迎回来";};
+const originalAccountAction=accountAction;accountAction=async function(mode){if(mode==="register"&&$("account-password").value!==$("account-confirm").value){$("account-status").classList.add("error");$("account-status").textContent="两次输入的密码不一致，请检查。";$("account-confirm").focus();return;}await originalAccountAction(mode);if(registered()){$("account-confirm").value="";$("account-status").classList.remove("error");}else{$("account-status").textContent=$("status").textContent;$("account-status").classList.add("error");}};
+$("account-form").onsubmit=e=>{e.preventDefault();accountAction(authMode);};
+function renderHistory(){const target=$("history-cards"),query=$("history-search").value.trim().toLowerCase();target.replaceChildren();$("box-count").textContent=boxes.length;const matches=boxes.filter(b=>b.address.toLowerCase().includes(query));for(const b of matches){const button=document.createElement("button");button.className="history-card"+(inbox?.id===b.id?" active":"");button.type="button";const name=document.createElement("strong");name.textContent=b.address;const sub=document.createElement("small");sub.textContent=b.expires_at==="infinity"?"长期保存":"游客邮箱 · 24 小时";button.append(name,sub);button.onclick=()=>{if(loading)return;$("history").value=b.id;$("history").onchange();};target.append(button);}if(!matches.length){const text=document.createElement("p");text.className="muted";text.textContent=query?"没有匹配的邮箱":"新建邮箱后会保存在这里";target.append(text);}}
+$("history-search").oninput=renderHistory;
+const originalRefreshHistory=refreshHistory;refreshHistory=async function(){await originalRefreshHistory();renderHistory();};
+const originalShowInbox=showInbox;showInbox=function(){originalShowInbox();renderHistory();$("retention-tag").textContent=inbox?.expires_at==="infinity"?"长期保存":"游客邮箱";};
+function renderDomains(){const query=$("domain-search").value.trim().toLowerCase(),grid=$("domain-grid");grid.replaceChildren();const available=domainRows.filter(r=>r.available).length;$("domain-count").textContent=available;$("domain-summary").textContent=available+" 个可用后缀 · "+(domainRows.length-available)+" 个待配置";for(const row of domainRows.filter(r=>r.domain.includes(query))){const card=document.createElement("div");card.className="domain-card"+(row.available?"":" pending");const name=document.createElement("strong");name.textContent=row.domain;const badge=document.createElement("span");badge.textContent=row.available?"可创建邮箱":"待配置";const hint=document.createElement("small");hint.textContent=row.available?"已具备当前后台收信配置":row.reason+" · 补齐后重新核验启用";card.append(name,badge,hint);if(row.available){const use=document.createElement("button");use.textContent="使用此后缀";use.onclick=()=>{$("domain").value=row.domain;$("domain").onchange();$("domain-dialog").close();};card.append(use);}grid.append(card);}}
+const originalLoadDomains=loadDomains;loadDomains=async function(){await originalLoadDomains();domainRows=[...$("domain").options].map(o=>({domain:o.value,available:!o.disabled,reason:o.disabled?o.textContent.split(" · ").slice(1).join(" · "):""}));renderDomains();};
+$("nav-domains").onclick=()=>{$("domain-dialog").showModal();};$("nav-mail").onclick=()=>{$("history-search").focus();};
+$("domain-search").oninput=renderDomains;$("reload-domains").onclick=async()=>{$("reload-domains").disabled=true;try{await loadDomains();}catch(e){$("domain-summary").textContent=e.message;}finally{$("reload-domains").disabled=false;}};
+$("close-mail").onclick=()=>{$("detail").hidden=true;};
+const mobileHistory=document.createElement("div");mobileHistory.className="history-mobile";mobileHistory.hidden=true;const mobileLabel=document.createElement("label");mobileLabel.htmlFor="history";mobileLabel.textContent="我的历史邮箱";const historySelect=$("history");historySelect.hidden=false;mobileHistory.append(mobileLabel,historySelect);document.querySelector(".controls").prepend(mobileHistory);
+authTab("login");accountUI();
+
 try{await loadDomains();await run(loadInbox);}catch(e){enabled(false);status("邮箱后缀加载失败："+e.message);}
 setInterval(()=>{if(!document.hidden&&mailOffset<=100)run(messages);},10000);

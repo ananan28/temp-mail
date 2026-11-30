@@ -1,9 +1,9 @@
 const URL_BASE="https://fpidzorviwktkqzntpmv.supabase.co";
 const KEY="sb_publishable_dixJle7kBjtfX2L55W7p0g_lYGVz7kR";
 const $=id=>document.getElementById(id);
-let session=null,inbox=null,loading=false,boxes=[],mailOffset=0;
+let session=null,inbox=null,loading=false,boxes=[],mailOffset=0,currentMail=null,onlyFavorites=false,searchTimer;
 function status(t){$("status").textContent=t}
-function enabled(v){for(const id of ["copy","create","refresh","domain","history","login","register","logout","change-password","more-mail"])$(id).disabled=!v;}
+function enabled(v){for(const id of ["copy","create","refresh","domain","history","login","register","logout","change-password","more-mail","save-label","favorite-box","delete-box"])$(id).disabled=!v;}
 async function request(path,options={},auth=true){
  const response=await fetch(URL_BASE+path,{signal:AbortSignal.timeout(25000),...options,headers:{apikey:KEY,"Content-Type":"application/json",...(auth?{Authorization:"Bearer "+session.access_token}:{}),...options.headers}});
  const body=await response.json().catch(()=>null);
@@ -55,16 +55,16 @@ async function loadDomains(){
  if([...select.options].some(o=>o.value===old&&!o.disabled))select.value=old;
  else select.value=[...select.options].find(o=>!o.disabled)?.value||"";
 }
+async function updateBox(fields){
+ if(!inbox)throw new Error("请先选择邮箱");
+ const rows=await request("/rest/v1/temp_mail_inboxes?id=eq."+encodeURIComponent(inbox.id),{method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify(fields)});
+ if(!rows?.length)throw new Error("邮箱不可修改或已到期");inbox=rows[0];const pos=boxes.findIndex(b=>b.id===inbox.id);if(pos>=0)boxes[pos]=inbox;renderHistory();return inbox;
+}
 async function create(){
- status("正在生成地址…");
- const result=await request("/functions/v1/create-inbox",{method:"POST",body:JSON.stringify({domain:$("domain").value})});
- inbox=Array.isArray(result)?result[0]:result;
- localStorage.setItem("temp-mail-selected-"+session.user.id,inbox.id);await refreshHistory();
+ status("正在生成邮箱与随机资料…");const result=await request("/functions/v1/create-inbox",{method:"POST",body:JSON.stringify({domain:chosenDomain(),prefix:$("custom-prefix").value.trim().toLowerCase()||null})});inbox=Array.isArray(result)?result[0]:result;
  randomName();randomPassword();
- $("random-status").textContent="新邮箱、名字和密码已一起生成";
- $("detail").hidden=true;showInbox();$("list").textContent="暂无邮件。收到邮件后会自动显示。";
- status("地址已就绪，可以收信");
- setTimeout(()=>run(messages),0);
+ try{await updateBox({generated_name:$("random-name").value,generated_password:$("random-password").value});}catch(e){await refreshHistory();$("detail").hidden=true;showInbox();status("邮箱已创建，但随机资料未保存："+e.message);return;}
+ localStorage.setItem("temp-mail-selected-"+session.user.id,inbox.id);await refreshHistory();$("detail").hidden=true;showInbox();await messages();status("邮箱与随机资料已保存");
 }
 
 function renderBody(mail){
@@ -107,18 +107,21 @@ async function messages(append=false){
  if(!inbox)return;
  if(inbox.expires_at!=="infinity"&&new Date(inbox.expires_at)<=new Date()){inbox=null;showInbox();$("list").textContent="邮箱已停用";$("detail").hidden=true;return;}
  if(!append)mailOffset=0;
- const rows=await request("/rest/v1/temp_mail_messages?select=id,sender,subject,received_at&inbox_id=eq."+encodeURIComponent(inbox.id)+"&order=received_at.desc,id.desc&limit=100&offset="+mailOffset);
+ const keyword=$("mail-search").value.trim().replace(/[^\p{L}\p{N} @+:-]/gu," ").slice(0,120);
+ const filters=(keyword?"&or="+encodeURIComponent("(subject.ilike.*"+keyword+"*,sender.ilike.*"+keyword+"*,body_text.ilike.*"+keyword+"*)"):"")+($("unread-only").checked?"&is_read=eq.false":"");
+ const rows=await request("/rest/v1/temp_mail_messages?select=id,sender,subject,received_at,is_read&inbox_id=eq."+encodeURIComponent(inbox.id)+"&order=received_at.desc,id.desc&limit=100&offset="+mailOffset+filters);
+ $("mail-stats").textContent="本页未读 "+rows.filter(r=>!r.is_read).length;
  const list=$("list");if(!append)list.replaceChildren();
  if(!rows.length&&!append)list.textContent="暂无邮件。收到邮件后会自动显示。";
  for(const row of rows){
- const button=document.createElement("button");button.className="mail";
+ const button=document.createElement("button");button.className="mail"+(row.is_read?"":" unread");
  const title=document.createElement("strong");title.textContent=row.subject||"（无主题）";
  const meta=document.createElement("small");meta.textContent=row.sender+" · "+new Date(row.received_at).toLocaleString();
  button.append(title,meta);button.onclick=()=>run(async()=>{
- const details=await request("/rest/v1/temp_mail_messages?select=subject,sender,body_text,body_html&id=eq."+encodeURIComponent(row.id));
+ const details=await request("/rest/v1/temp_mail_messages?select=id,inbox_id,subject,sender,body_text,body_html,received_at,is_read&id=eq."+encodeURIComponent(row.id));
  if(!details.length)throw new Error("邮件已到期或不可访问");
  $("subject").textContent=details[0].subject||"（无主题）";$("sender").textContent=details[0].sender;
- renderBody(details[0]);$("detail").hidden=false;
+ currentMail=details[0];renderBody(currentMail);renderCodes(currentMail);$("detail").hidden=false;await setRead(currentMail.id,true);button.classList.remove("unread");
  });list.append(button);
  }
  mailOffset+=rows.length;$("more-mail").hidden=rows.length<100;
@@ -200,17 +203,43 @@ $("tab-login").onclick=()=>authTab("login");$("tab-register").onclick=()=>authTa
 const previousAccountUI=accountUI;accountUI=function(){previousAccountUI();const yes=registered(),name=yes?session.user.email.split("@")[0]:"游客工作空间";$("account-entry").textContent=yes?"账号设置":"登录 / 注册";$("sidebar-user").textContent=name;$("avatar").textContent=yes?name.slice(0,1).toUpperCase():"G";$("sidebar-plan").textContent=yes?"长期保存 · 私人账号":"注册后长期保存";$("auth-tabs").hidden=yes;$("auth-description").textContent=yes?"管理你的登录凭据与私人邮件空间。":authMode==="register"?"注册并保留当前浏览器内的游客邮箱。":"登录你的账号，继续上次的邮件。";if(!yes)$("account-label").textContent=authMode==="register"?"创建你的私人空间":"欢迎回来";};
 const originalAccountAction=accountAction;accountAction=async function(mode){if(mode==="register"&&$("account-password").value!==$("account-confirm").value){$("account-status").classList.add("error");$("account-status").textContent="两次输入的密码不一致，请检查。";$("account-confirm").focus();return;}await originalAccountAction(mode);if(registered()){$("account-confirm").value="";$("account-status").classList.remove("error");}else{$("account-status").textContent=$("status").textContent;$("account-status").classList.add("error");}};
 $("account-form").onsubmit=e=>{e.preventDefault();accountAction(authMode);};
-function renderHistory(){const target=$("history-cards"),query=$("history-search").value.trim().toLowerCase();target.replaceChildren();$("box-count").textContent=boxes.length;const matches=boxes.filter(b=>b.address.toLowerCase().includes(query));for(const b of matches){const button=document.createElement("button");button.className="history-card"+(inbox?.id===b.id?" active":"");button.type="button";const name=document.createElement("strong");name.textContent=b.address;const sub=document.createElement("small");sub.textContent=b.expires_at==="infinity"?"长期保存":"游客邮箱 · 24 小时";button.append(name,sub);button.onclick=()=>{if(loading)return;$("history").value=b.id;$("history").onchange();};target.append(button);}if(!matches.length){const text=document.createElement("p");text.className="muted";text.textContent=query?"没有匹配的邮箱":"新建邮箱后会保存在这里";target.append(text);}}
+function renderHistory(){const target=$("history-cards"),query=$("history-search").value.trim().toLowerCase();target.replaceChildren();$("box-count").textContent=boxes.length;const matches=boxes.filter(b=>(!onlyFavorites||b.favorite)&&(b.address+" "+(b.label||"")).toLowerCase().includes(query)).sort((a,b)=>Number(!!b.favorite)-Number(!!a.favorite));for(const b of matches){const button=document.createElement("button");button.className="history-card"+(inbox?.id===b.id?" active":"");button.type="button";const name=document.createElement("strong");name.textContent=(b.favorite?"★ ":"")+(b.label||b.address);const sub=document.createElement("small");sub.textContent=(b.label?b.address+" · ":"")+(b.expires_at==="infinity"?"长期保存":"游客邮箱 · 24 小时");button.append(name,sub);button.onclick=()=>{if(loading)return;$("history").value=b.id;$("history").onchange();};target.append(button);}if(!matches.length){const text=document.createElement("p");text.className="muted";text.textContent=query?"没有匹配的邮箱":"新建邮箱后会保存在这里";target.append(text);}}
 $("history-search").oninput=renderHistory;
 const originalRefreshHistory=refreshHistory;refreshHistory=async function(){await originalRefreshHistory();renderHistory();};
-const originalShowInbox=showInbox;showInbox=function(){originalShowInbox();renderHistory();$("retention-tag").textContent=inbox?.expires_at==="infinity"?"长期保存":"游客邮箱";};
+const originalShowInbox=showInbox;showInbox=function(){originalShowInbox();renderHistory();restoreProfile();$("retention-tag").textContent=inbox?.expires_at==="infinity"?"长期保存":"游客邮箱";};
 function renderDomains(){const query=$("domain-search").value.trim().toLowerCase(),grid=$("domain-grid");grid.replaceChildren();const available=domainRows.filter(r=>r.available).length;$("domain-count").textContent=available;$("domain-summary").textContent=available+" 个可用后缀 · "+(domainRows.length-available)+" 个待配置";for(const row of domainRows.filter(r=>r.domain.includes(query))){const card=document.createElement("div");card.className="domain-card"+(row.available?"":" pending");const name=document.createElement("strong");name.textContent=row.domain;const badge=document.createElement("span");badge.textContent=row.available?"可创建邮箱":"待配置";const hint=document.createElement("small");hint.textContent=row.available?"已具备当前后台收信配置":row.reason+" · 补齐后重新核验启用";card.append(name,badge,hint);if(row.available){const use=document.createElement("button");use.textContent="使用此后缀";use.onclick=()=>{$("domain").value=row.domain;$("domain").onchange();$("domain-dialog").close();};card.append(use);}grid.append(card);}}
 const originalLoadDomains=loadDomains;loadDomains=async function(){await originalLoadDomains();domainRows=[...$("domain").options].map(o=>({domain:o.value,available:!o.disabled,reason:o.disabled?o.textContent.split(" · ").slice(1).join(" · "):""}));renderDomains();};
 $("nav-domains").onclick=()=>{$("domain-dialog").showModal();};$("nav-mail").onclick=()=>{$("history-search").focus();};
 $("domain-search").oninput=renderDomains;$("reload-domains").onclick=async()=>{$("reload-domains").disabled=true;try{await loadDomains();}catch(e){$("domain-summary").textContent=e.message;}finally{$("reload-domains").disabled=false;}};
 $("close-mail").onclick=()=>{$("detail").hidden=true;};
 const mobileHistory=document.createElement("div");mobileHistory.className="history-mobile";mobileHistory.hidden=true;const mobileLabel=document.createElement("label");mobileLabel.htmlFor="history";mobileLabel.textContent="我的历史邮箱";const historySelect=$("history");historySelect.hidden=false;mobileHistory.append(mobileLabel,historySelect);document.querySelector(".controls").prepend(mobileHistory);
+function restoreProfile(){
+ $("random-name").value=inbox?.generated_name||"";$("random-password").value=inbox?.generated_password||"";
+ $("random-status").textContent=inbox?(inbox.generated_name||inbox.generated_password?"已恢复此邮箱保存的资料":"此旧邮箱没有已存资料，点击换一个后会保存。起初未保存的资料无法恢复。 "):"先创建邮箱，再保存随机资料。";
+ $("mailbox-label").value=inbox?.label||"";$("favorite-box").textContent=inbox?.favorite?"★ 已收藏":"☆ 收藏";
+}
+$("save-label").onclick=()=>run(async()=>{await updateBox({label:$("mailbox-label").value.trim()});status("备注已保存");});
+$("favorite-box").onclick=()=>run(async()=>{await updateBox({favorite:!inbox.favorite});restoreProfile();status("收藏状态已保存");});
+$("history-all").onclick=()=>{onlyFavorites=false;$("history-all").classList.add("chosen");$("history-favorites").classList.remove("chosen");renderHistory();};
+$("history-favorites").onclick=()=>{onlyFavorites=true;$("history-favorites").classList.add("chosen");$("history-all").classList.remove("chosen");renderHistory();};
+for(const [id,field,fn] of [["new-name","generated_name",randomName],["new-password","generated_password",randomPassword]])$(id).onclick=()=>run(async()=>{if(!inbox)throw new Error("请先创建邮箱");fn();try{await updateBox({[field]:$(field==="generated_name"?"random-name":"random-password").value});$("random-status").textContent="资料已更新并保存到当前邮箱";}catch(e){restoreProfile();throw e;}});
+$("mail-search").oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>run(messages),350);};$("unread-only").onchange=()=>run(messages);
+async function setRead(id,value){await request("/rest/v1/temp_mail_messages?id=eq."+encodeURIComponent(id),{method:"PATCH",body:JSON.stringify({is_read:value})});if(currentMail?.id===id)currentMail.is_read=value;}
+$("mark-unread").onclick=()=>run(async()=>{if(!currentMail)return;await setRead(currentMail.id,false);$("detail").hidden=true;await messages();status("已标记未读");});
+function renderCodes(mail){const target=$("verification-codes");target.replaceChildren();const parsed=new DOMParser().parseFromString(mail.body_html||"","text/html");const text=[mail.subject,mail.body_text,parsed.body.textContent].join(" ");const codes=[...new Set((text.match(/(?<![A-Za-z0-9])\d{4,8}(?![A-Za-z0-9])/g)||[]))].slice(0,6);for(const code of codes){const button=document.createElement("button");button.className="code-chip";button.textContent="复制 "+code;button.title="可能的验证码，请核对邮件";button.onclick=()=>navigator.clipboard.writeText(code).then(()=>status("已复制 "+code)).catch(()=>status("请手动复制验证码"));target.append(button);}}
+$("export-mail").onclick=()=>{if(!currentMail)return;const text=["主题："+currentMail.subject,"发件人："+currentMail.sender,"邮箱："+inbox.address,"时间："+currentMail.received_at,"",currentMail.body_text||$("body").textContent].join("\n");const url=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"}));const a=document.createElement("a");a.href=url;a.download="mail-"+currentMail.id+".txt";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+function applyTheme(dark){document.documentElement.dataset.theme=dark?"dark":"light";$("theme-toggle").textContent=dark?"☀ 浅色":"☾ 深色";}
+applyTheme(localStorage.getItem("posta-theme")==="dark");$("theme-toggle").onclick=()=>{const dark=document.documentElement.dataset.theme!=="dark";localStorage.setItem("posta-theme",dark?"dark":"light");applyTheme(dark);};
+let deletionId=null;$("delete-box").onclick=()=>{if(!inbox)return;deletionId=inbox.id;$("delete-address").textContent=inbox.address;$("delete-status").textContent="";$("delete-dialog").showModal();};$("cancel-delete").onclick=()=>$("delete-dialog").close();
+$("confirm-delete").onclick=async()=>{if(loading||!deletionId)return;$("confirm-delete").disabled=true;await run(async()=>{try{const rows=await request("/rest/v1/temp_mail_inboxes?id=eq."+encodeURIComponent(deletionId),{method:"DELETE",headers:{Prefer:"return=representation"}});if(!rows?.length)throw new Error("邮箱不存在或不可删除");localStorage.removeItem("temp-mail-selected-"+session.user.id);inbox=null;currentMail=null;$("detail").hidden=true;$("list").replaceChildren();await refreshHistory();inbox=boxes[0]||null;if(inbox){$("history").value=inbox.id;showInbox();await messages();}else{showInbox();$("list").textContent="邮箱已删除，可以新建邮箱。";}$("delete-dialog").close();status("邮箱、邮件和对应资料已删除");}catch(e){$("delete-status").textContent=e.message;throw e;}});$("confirm-delete").disabled=false;};
+
+function chosenDomain(){const d=($("custom-domain").value.trim()||$("domain").value).toLowerCase();if(![...$("domain").options].some(o=>o.value===d&&!o.disabled))throw new Error("这个后缀尚未接入或待配置，请在域名管理查看状态");return d;}
+$("random-prefix").onclick=()=>{$("custom-prefix").value="";status("已切换为随机 5–10 位前缀，点击新建邮箱生成");};
+const priorDomainChange=$("domain").onchange;$("domain").onchange=()=>{$("custom-domain").value="";priorDomainChange();};
+const priorDomains=loadDomains;loadDomains=async()=>{await priorDomains();$("available-domains").replaceChildren();for(const o of $("domain").options){if(!o.disabled){const option=document.createElement("option");option.value=o.value;$("available-domains").append(option);}}};
+
 authTab("login");accountUI();
 
 try{await loadDomains();await run(loadInbox);}catch(e){enabled(false);status("邮箱后缀加载失败："+e.message);}
 setInterval(()=>{if(!document.hidden&&mailOffset<=100)run(messages);},10000);
+

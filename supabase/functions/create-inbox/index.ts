@@ -20,6 +20,7 @@ export async function handler(req:Request):Promise<Response> {
   const input=await req.json().catch(()=>null);
   if(!input||!domains.has(input.domain))throw new Failure(400,'不支持这个邮箱后缀');
   if(!Deno.env.get(registry[input.domain].key))throw new Failure(503,'这个后缀缺少收信密钥');
+  if(input.prefix!=null&&(typeof input.prefix!=='string'||! /^[a-z0-9](?:[a-z0-9._-]{0,30}[a-z0-9])?$/i.test(input.prefix)||input.prefix.includes('..')))throw new Failure(400,'前缀需 1–32 位字母、数字、点、下划线或短横线，首尾为字母或数字');
   let box:any;
   if(input.inbox_id){
    if(!/^[a-f0-9-]{36}$/.test(input.inbox_id))throw new Failure(400,'无效收件箱');
@@ -30,8 +31,8 @@ export async function handler(req:Request):Promise<Response> {
    if(!box||box.user_id!==user.id||box.address.split('@')[1]!==input.domain)throw new Failure(404,'收件箱不存在、已到期或不属于你');
   }else{
    // Database RPC keeps its existing ownership policy and uniqueness retry.
-   const created=await call(base+'/rest/v1/rpc/create_temp_mail_inbox',{method:'POST',headers:userHeaders,body:JSON.stringify({p_domain:input.domain})});
-   if(!created.ok)throw new Failure(503,'地址生成失败，请重试');
+   const created=await call(base+'/rest/v1/rpc/create_temp_mail_inbox',{method:'POST',headers:userHeaders,body:JSON.stringify({p_domain:input.domain,p_prefix:input.prefix||null})});
+   if(!created.ok){const error=await created.json().catch(()=>null);throw new Failure(error?.code==='23505'?409:400,error?.code==='23505'?'这个邮箱前缀已被使用，请换一个':'邮箱创建失败，请检查前缀和后缀');}
    const value=await created.json();box=Array.isArray(value)?value[0]:value;
   }
   return reply(200,box);
@@ -42,4 +43,5 @@ export async function handler(req:Request):Promise<Response> {
  }
 }
 Deno.serve(handler);
+
 

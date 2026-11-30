@@ -19,10 +19,6 @@
     "key": "FORWARDEMAIL_WEBHOOK_KEY_RECEIVE",
     "dns": true
   },
-  "niasdnakd.cam": {
-    "key": "FORWARDEMAIL_WEBHOOK_KEY_NIASDNAKD",
-    "dns": false
-  },
   "nova.niasdnakd.cam": {
     "key": "FORWARDEMAIL_WEBHOOK_KEY_NIASDNAKD_NOVA",
     "dns": true
@@ -63,22 +59,6 @@
     "key": "FORWARDEMAIL_WEBHOOK_KEY_DROP",
     "dns": true
   },
-  "loriqiu.com": {
-    "key": "FORWARDEMAIL_WEBHOOK_KEY_LORIQIU",
-    "dns": false
-  },
-  "amber.loriqiu.com": {
-    "key": "FORWARDEMAIL_WEBHOOK_KEY_LORIQIU_AMBER",
-    "dns": false
-  },
-  "cedar.loriqiu.com": {
-    "key": "FORWARDEMAIL_WEBHOOK_KEY_LORIQIU_CEDAR",
-    "dns": false
-  },
-  "orbit.loriqiu.com": {
-    "key": "FORWARDEMAIL_WEBHOOK_KEY_LORIQIU_ORBIT",
-    "dns": false
-  },
   "cobalt.fvbonk.buzz": {
     "key": "FORWARDEMAIL_WEBHOOK_KEY_ASDKLJK2121_MAPLE",
     "dns": true
@@ -86,22 +66,6 @@
   "willow.fvbonk.buzz": {
     "key": "FORWARDEMAIL_WEBHOOK_KEY_ASDKLJK2121_BIRCH",
     "dns": true
-  },
-  "fkoskokx.com": {
-    "key": "FORWARDEMAIL_WEBHOOK_KEY_FKOSKOKX",
-    "dns": false
-  },
-  "amber.fkoskokx.com": {
-    "key": "FORWARDEMAIL_WEBHOOK_KEY_FKOSKOKX_AMBER",
-    "dns": false
-  },
-  "cedar.fkoskokx.com": {
-    "key": "FORWARDEMAIL_WEBHOOK_KEY_FKOSKOKX_CEDAR",
-    "dns": false
-  },
-  "orbit.fkoskokx.com": {
-    "key": "FORWARDEMAIL_WEBHOOK_KEY_FKOSKOKX_ORBIT",
-    "dns": false
   },
   "fern.awxaaaaa.cam": {
     "key": "FORWARDEMAIL_WEBHOOK_KEY_AWXAAAAA_FERN",
